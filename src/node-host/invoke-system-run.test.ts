@@ -26,7 +26,6 @@ describe("handleSystemRunInvoke mac app exec host routing", () => {
       stdout: "local-ok",
       stderr: "",
       timedOut: false,
-      truncated: false,
       exitCode: 0,
       error: null,
     }));
