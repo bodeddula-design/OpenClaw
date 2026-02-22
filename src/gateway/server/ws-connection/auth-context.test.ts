@@ -35,7 +35,7 @@ function createBaseState(overrides?: Partial<ConnectAuthState>): ConnectAuthStat
 }
 
 async function resolveDeviceTokenDecision(params: {
-  verifyDeviceToken: ReturnType<typeof vi.fn>;
+  verifyDeviceToken: Parameters<typeof resolveConnectAuthDecision>[0]["verifyDeviceToken"];
   stateOverrides?: Partial<ConnectAuthState>;
   rateLimiter?: AuthRateLimiter;
   clientIp?: string;
