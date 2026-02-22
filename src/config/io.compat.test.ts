@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createConfigIO } from "./io.js";
 
 async function withTempHome(run: (home: string) => Promise<void>): Promise<void> {
@@ -131,6 +131,67 @@ describe("config io paths", () => {
           deniedFlags: ["-f"],
         },
       });
+    });
+  });
+
+  it("repairs invalid top-level keys from backup while preserving other keys", async () => {
+    await withTempHome(async (home) => {
+      const configDir = path.join(home, ".openclaw");
+      await fs.mkdir(configDir, { recursive: true });
+      const configPath = path.join(configDir, "openclaw.json");
+      const warn = vi.fn<(message: string) => void>();
+      const error = vi.fn<(message: string) => void>();
+
+      await fs.writeFile(
+        configPath,
+        JSON.stringify(
+          {
+            gateway: { bind: "localhot", port: 18789 },
+            logging: { maxFileBytes: 12345 },
+          },
+          null,
+          2,
+        ),
+        "utf-8",
+      );
+
+      await fs.writeFile(
+        `${configPath}.bak`,
+        JSON.stringify(
+          {
+            gateway: { bind: "lan", port: 18789 },
+          },
+          null,
+          2,
+        ),
+        "utf-8",
+      );
+
+      const io = createConfigIO({
+        env: {} as NodeJS.ProcessEnv,
+        homedir: () => home,
+        logger: {
+          warn,
+          error,
+        },
+      });
+
+      const cfg = io.loadConfig();
+      expect(cfg.gateway?.bind).toBe("lan");
+      expect(cfg.logging?.maxFileBytes).toBe(12345);
+
+      const repaired = JSON.parse(await fs.readFile(configPath, "utf-8")) as {
+        gateway?: { bind?: string };
+        logging?: { maxFileBytes?: number };
+      };
+      expect(repaired.gateway?.bind).toBe("lan");
+      expect(repaired.logging?.maxFileBytes).toBe(12345);
+      expect(
+        warn.mock.calls.some(([message]) =>
+          message.includes("Config auto-repair: restored keys [gateway]"),
+        ),
+      ).toBe(true);
+      expect(error).toHaveBeenCalled();
     });
   });
 });
