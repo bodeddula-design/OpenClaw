@@ -77,6 +77,7 @@ import { GATEWAY_EVENTS, listGatewayMethods } from "./server-methods-list.js";
 import { coreGatewayHandlers } from "./server-methods.js";
 import { createExecApprovalHandlers } from "./server-methods/exec-approval.js";
 import { safeParseJson } from "./server-methods/nodes.helpers.js";
+import { createSecretsHandlers } from "./server-methods/secrets.js";
 import { hasConnectedMobileNode } from "./server-mobile-nodes.js";
 import { loadGatewayModelCatalog } from "./server-model-catalog.js";
 import { createNodeSubscriptionManager } from "./server-node-subscriptions.js";
@@ -254,49 +255,59 @@ export async function startGatewayServer(
       contextKey: code,
     });
   };
+  let secretsActivationTail: Promise<void> = Promise.resolve();
+  const runWithSecretsActivationLock = async <T>(operation: () => Promise<T>): Promise<T> => {
+    const run = secretsActivationTail.then(operation, operation);
+    secretsActivationTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return await run;
+  };
   const activateRuntimeSecrets = async (
     config: OpenClawConfig,
     params: { reason: "startup" | "reload" | "restart-check"; activate: boolean },
-  ) => {
-    try {
-      const prepared = await prepareSecretsRuntimeSnapshot({ config });
-      if (params.activate) {
-        activateSecretsRuntimeSnapshot(prepared);
-      }
-      for (const warning of prepared.warnings) {
-        logSecrets.warn(`[${warning.code}] ${warning.message}`);
-      }
-      if (secretsDegraded) {
-        const recoveredMessage =
-          "Secret resolution recovered; runtime remained on last-known-good during the outage.";
-        logSecrets.info(`[SECRETS_RELOADER_RECOVERED] ${recoveredMessage}`);
-        emitSecretsStateEvent("SECRETS_RELOADER_RECOVERED", recoveredMessage, prepared.config);
-      }
-      secretsDegraded = false;
-      return prepared;
-    } catch (err) {
-      const details = String(err);
-      if (!secretsDegraded) {
-        logSecrets.error(`[SECRETS_RELOADER_DEGRADED] ${details}`);
-        if (params.reason !== "startup") {
-          emitSecretsStateEvent(
-            "SECRETS_RELOADER_DEGRADED",
-            `Secret resolution failed; runtime remains on last-known-good snapshot. ${details}`,
-            config,
-          );
+  ) =>
+    await runWithSecretsActivationLock(async () => {
+      try {
+        const prepared = await prepareSecretsRuntimeSnapshot({ config });
+        if (params.activate) {
+          activateSecretsRuntimeSnapshot(prepared);
         }
-      } else {
-        logSecrets.warn(`[SECRETS_RELOADER_DEGRADED] ${details}`);
+        for (const warning of prepared.warnings) {
+          logSecrets.warn(`[${warning.code}] ${warning.message}`);
+        }
+        if (secretsDegraded) {
+          const recoveredMessage =
+            "Secret resolution recovered; runtime remained on last-known-good during the outage.";
+          logSecrets.info(`[SECRETS_RELOADER_RECOVERED] ${recoveredMessage}`);
+          emitSecretsStateEvent("SECRETS_RELOADER_RECOVERED", recoveredMessage, prepared.config);
+        }
+        secretsDegraded = false;
+        return prepared;
+      } catch (err) {
+        const details = String(err);
+        if (!secretsDegraded) {
+          logSecrets.error(`[SECRETS_RELOADER_DEGRADED] ${details}`);
+          if (params.reason !== "startup") {
+            emitSecretsStateEvent(
+              "SECRETS_RELOADER_DEGRADED",
+              `Secret resolution failed; runtime remains on last-known-good snapshot. ${details}`,
+              config,
+            );
+          }
+        } else {
+          logSecrets.warn(`[SECRETS_RELOADER_DEGRADED] ${details}`);
+        }
+        secretsDegraded = true;
+        if (params.reason === "startup") {
+          throw new Error(`Startup failed: required secrets are unavailable. ${details}`, {
+            cause: err,
+          });
+        }
+        throw err;
       }
-      secretsDegraded = true;
-      if (params.reason === "startup") {
-        throw new Error(`Startup failed: required secrets are unavailable. ${details}`, {
-          cause: err,
-        });
-      }
-      throw err;
-    }
-  };
+    });
 
   // Fail fast before startup if required refs are unresolved.
   let cfgAtStart: OpenClawConfig;
@@ -650,6 +661,19 @@ export async function startGatewayServer(
   const execApprovalHandlers = createExecApprovalHandlers(execApprovalManager, {
     forwarder: execApprovalForwarder,
   });
+  const secretsHandlers = createSecretsHandlers({
+    reloadSecrets: async () => {
+      const active = getActiveSecretsRuntimeSnapshot();
+      if (!active) {
+        throw new Error("Secrets runtime snapshot is not active.");
+      }
+      const prepared = await activateRuntimeSecrets(active.sourceConfig, {
+        reason: "reload",
+        activate: true,
+      });
+      return { warningCount: prepared.warnings.length };
+    },
+  });
 
   const canvasHostServerPort = (canvasHostServer as CanvasHostServer | null)?.port;
 
@@ -670,6 +694,7 @@ export async function startGatewayServer(
     extraHandlers: {
       ...pluginRegistry.gatewayHandlers,
       ...execApprovalHandlers,
+      ...secretsHandlers,
     },
     broadcast,
     context: {
