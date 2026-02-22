@@ -222,6 +222,15 @@
     gap: 6px;
   }
 
+  .chat-compose__row {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .chat-compose__actions {
+    align-self: flex-end;
+  }
+
   .chat-compose__field textarea {
     min-height: 52px;
     padding: 6px 10px;
