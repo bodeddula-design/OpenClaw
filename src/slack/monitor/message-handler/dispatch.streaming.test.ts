@@ -35,13 +35,13 @@ describe("slack native streaming thread hint", () => {
     ).toBe("1000.2");
   });
 
-  it("uses the existing incoming thread regardless of replyToMode", () => {
+  it("returns undefined for replyToMode=off even when incomingThreadTs is set", () => {
     expect(
       resolveSlackStreamingThreadHint({
         replyToMode: "off",
         incomingThreadTs: "2000.1",
         messageTs: "1000.3",
       }),
-    ).toBe("2000.1");
+    ).toBeUndefined();
   });
 });

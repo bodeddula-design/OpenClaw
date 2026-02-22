@@ -61,19 +61,48 @@ describe("resolveSlackThreadTs", () => {
   const threadTs = "1234567890.123456";
   const messageTs = "9999999999.999999";
 
-  it("stays in incoming threads for all replyToMode values", () => {
-    for (const replyToMode of ["off", "first", "all"] as const) {
-      for (const hasReplied of [false, true]) {
-        expect(
-          resolveSlackThreadTs({
-            replyToMode,
-            incomingThreadTs: threadTs,
-            messageTs,
-            hasReplied,
-          }),
-        ).toBe(threadTs);
-      }
+  it("stays in incoming threads for replyToMode=all regardless of hasReplied", () => {
+    for (const hasReplied of [false, true]) {
+      expect(
+        resolveSlackThreadTs({
+          replyToMode: "all",
+          incomingThreadTs: threadTs,
+          messageTs,
+          hasReplied,
+        }),
+      ).toBe(threadTs);
     }
+  });
+
+  it("uses incoming thread for replyToMode=first only on first reply", () => {
+    expect(
+      resolveSlackThreadTs({
+        replyToMode: "first",
+        incomingThreadTs: threadTs,
+        messageTs,
+        hasReplied: false,
+      }),
+    ).toBe(threadTs);
+
+    expect(
+      resolveSlackThreadTs({
+        replyToMode: "first",
+        incomingThreadTs: threadTs,
+        messageTs,
+        hasReplied: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("returns undefined for replyToMode=off even when incomingThreadTs is set", () => {
+    expect(
+      resolveSlackThreadTs({
+        replyToMode: "off",
+        incomingThreadTs: threadTs,
+        messageTs,
+        hasReplied: false,
+      }),
+    ).toBeUndefined();
   });
 
   describe("replyToMode=off", () => {
